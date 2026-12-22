@@ -489,6 +489,7 @@ impl App {
                 let navigation = [
                     NavigationKind::Implementation,
                     NavigationKind::Supertypes,
+                    NavigationKind::Subtypes,
                     NavigationKind::Declaration,
                     NavigationKind::TypeDefinition,
                 ]

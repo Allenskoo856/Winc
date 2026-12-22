@@ -647,6 +647,12 @@ fn default_initialization_options(server: &str) -> Option<Json> {
         // gopls 在 initialize 阶段依据 initializationOptions.semanticTokens 决定是否声明
         // semanticTokensProvider，仅通过 workspace/configuration 无法开启静态语义标记。
         "gopls" => Some(Json::object([("semanticTokens", Json::Bool(true))])),
+        // Eclipse JDT.LS 只有在客户端声明 classFileContentsSupport 时才返回 `jdt://` URI
+        // 并响应 `java/classFileContents` 请求，用于跳进 JDK 与第三方 Maven/Gradle JAR 源码。
+        "jdtls" => Some(Json::object([(
+            "extendedClientCapabilities",
+            Json::object([("classFileContentsSupport", Json::Bool(true))]),
+        )])),
         _ => None,
     }
 }
@@ -701,6 +707,14 @@ fn default_settings(server: &str, python: impl FnOnce() -> Option<String>) -> Op
                 )]),
             )])
         }),
+        // Eclipse JDT.LS 优先启用 FernFlower 反编译器查看无 `-sources.jar` 的第三方 `.class`。
+        "jdtls" => Some(Json::object([(
+            "java",
+            Json::object([(
+                "contentProvider",
+                Json::object([("preferred", Json::String("fernflower".into()))]),
+            )]),
+        )])),
         _ => None,
     }
 }

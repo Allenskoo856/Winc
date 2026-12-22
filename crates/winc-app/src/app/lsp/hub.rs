@@ -160,6 +160,8 @@ pub(crate) struct Hub {
     queued: Vec<(ServerKey, ServerKey, TsserverRequest)>,
     /// 后台缓存诊断发生变化的递增版本，供文件树按版本惰性重算诊断标记。
     diagnostics_revision: u64,
+    /// Eclipse JDT.LS `jdt://` 虚拟类文件与本机只读缓存路径的双向映射。
+    pub(super) jdt: super::jdt::JdtCache,
 }
 
 impl std::fmt::Debug for Hub {
@@ -749,7 +751,8 @@ impl Hub {
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
                 | InteractiveRequest::Diagnostics(_)
-                | InteractiveRequest::WorkspaceSymbols(_),
+                | InteractiveRequest::WorkspaceSymbols(_)
+                | InteractiveRequest::JavaClassFileContents(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };
@@ -853,6 +856,10 @@ impl Hub {
                     server.caps = Some(Rc::new(caps));
                     changed = true;
                     ready = true;
+                }
+                Event::Capabilities(caps) => {
+                    server.caps = Some(Rc::new(caps));
+                    changed = true;
                 }
                 Event::TsserverRequest(request) if !server.stopping => asked.push(request),
                 Event::Diagnostics(diagnostics) if !server.stopping => {
@@ -1144,11 +1151,23 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
     let proxy = launch.proxy.clone();
     let shell = launch.shell.clone();
     let (root, program, env) = (key.root.clone(), key.program.clone(), key.env.clone());
-    let args: Vec<String> = (key.args.iter())
+    let mut args: Vec<String> = (key.args.iter())
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let place = winc_editor::shell::LspPlace::of(&root);
+    let is_jdtls = super::configured::server_name(&program).eq_ignore_ascii_case("jdtls");
+    if is_jdtls
+        && place == winc_editor::shell::LspPlace::Local
+        && !args.iter().any(|arg| arg == "-data")
+        && let Some(data_dir) = super::jdt::jdtls_data_dir(&root)
+    {
+        args.push("-data".to_owned());
+        args.push(data_dir.to_string_lossy().into_owned());
+    }
     let uri = winc_editor::shell::lsp_uri(&root).ok_or_else(|| t!("lsp-unavailable").to_owned())?;
+    let initialize_timeout = launch
+        .initialize_timeout
+        .or_else(|| is_jdtls.then(|| Duration::from_secs(60)));
     let setup = winc_lsp::Setup {
         root: root.clone(),
         uri,
@@ -1156,7 +1175,7 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
         settings: launch.settings.clone(),
         watch: place.watches(),
         process_id: (place == winc_editor::shell::LspPlace::Local).then(std::process::id),
-        initialize_timeout: launch.initialize_timeout,
+        initialize_timeout,
     };
     Client::start(
         setup,

@@ -717,6 +717,10 @@ pub enum InteractiveRequest {
     PrepareTypeHierarchy(Position),
     /// 查询类型层次结构项的父级类型与接口（`typeHierarchy/supertypes`）。
     TypeHierarchySupertypes(TypeHierarchyItem),
+    /// 查询类型层次结构项的子级类型与实现类（`typeHierarchy/subtypes`）。
+    TypeHierarchySubtypes(TypeHierarchyItem),
+    /// 读取 `jdt://` 虚拟类文件的源码或反编译文本（Eclipse JDT.LS 扩展 `java/classFileContents`）。
+    JavaClassFileContents(String),
     /// 切换 C/C++/Objective-C 头文件与源文件（clangd 扩展 `textDocument/switchSourceHeader`）。
     SwitchSourceHeader,
     /// 按查询文字搜索工作区符号（`workspace/symbol`）。
@@ -769,8 +773,10 @@ pub enum InteractiveResponse {
     Diagnostics(DiagnosticReport),
     /// 准备得到的类型层次结构项，供后续 `supertypes` 请求回传。
     TypeHierarchyItems(Vec<TypeHierarchyItem>),
-    /// 父级类型与接口的位置列表。
+    /// 父级或子级类型与接口的位置列表。
     Locations(Vec<Location>),
+    /// `java/classFileContents` 返回的 Java 源码或反编译内容，不可用时为 `None`。
+    ClassFileContents(Option<String>),
     /// 对应的头文件或源文件 URI，未找到时为 `None`。
     SwitchSourceHeader(Option<String>),
     /// 工作区符号，无法解码的项略过。
@@ -820,6 +826,10 @@ pub(crate) enum InteractiveKind {
     PrepareTypeHierarchy,
     /// 查询父级类型。
     TypeHierarchySupertypes,
+    /// 查询子级类型。
+    TypeHierarchySubtypes,
+    /// 读取 `jdt://` 虚拟类文件内容。
+    JavaClassFileContents,
     /// 切换头文件与源文件。
     SwitchSourceHeader,
     /// 工作区符号列表。
@@ -850,6 +860,8 @@ impl InteractiveRequest {
             Self::Diagnostics(_) => K::Diagnostics,
             Self::PrepareTypeHierarchy(_) => K::PrepareTypeHierarchy,
             Self::TypeHierarchySupertypes(_) => K::TypeHierarchySupertypes,
+            Self::TypeHierarchySubtypes(_) => K::TypeHierarchySubtypes,
+            Self::JavaClassFileContents(_) => K::JavaClassFileContents,
             Self::SwitchSourceHeader => K::SwitchSourceHeader,
             Self::WorkspaceSymbols(_) => K::WorkspaceSymbols,
             Self::ResolveWorkspaceSymbol(_) => K::ResolvedWorkspaceSymbol,
@@ -878,8 +890,10 @@ impl InteractiveRequest {
             Self::InlayHints(_) => caps.inlay_hints.is_some(),
             Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
             Self::Diagnostics(_) => caps.diagnostic.is_some(),
-            Self::PrepareTypeHierarchy(_) | Self::TypeHierarchySupertypes(_) => caps.type_hierarchy,
-            Self::SwitchSourceHeader => true,
+            Self::PrepareTypeHierarchy(_)
+            | Self::TypeHierarchySupertypes(_)
+            | Self::TypeHierarchySubtypes(_) => caps.type_hierarchy,
+            Self::JavaClassFileContents(_) | Self::SwitchSourceHeader => true,
             Self::WorkspaceSymbols(_) => caps.workspace_symbols,
             Self::ResolveWorkspaceSymbol(symbol) => {
                 caps.resolve_workspace_symbol && symbol.resolvable()
@@ -915,7 +929,11 @@ pub(crate) fn interactive_response(
         K::ResolvedInlay => R::ResolvedInlay(Box::new(inlay_hint(value)?)),
         K::Diagnostics => R::Diagnostics(report(value)?),
         K::PrepareTypeHierarchy => R::TypeHierarchyItems(type_hierarchy_items(value)?),
-        K::TypeHierarchySupertypes => R::Locations(type_hierarchy_locations(value)?),
+        K::TypeHierarchySupertypes | K::TypeHierarchySubtypes => {
+            R::Locations(type_hierarchy_locations(value)?)
+        }
+        K::JavaClassFileContents if value.is_null() => R::ClassFileContents(None),
+        K::JavaClassFileContents => R::ClassFileContents(value.text()),
         K::SwitchSourceHeader if value.is_null() => R::SwitchSourceHeader(None),
         K::SwitchSourceHeader => R::SwitchSourceHeader(
             value

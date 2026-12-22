@@ -121,7 +121,7 @@ impl App {
     pub(crate) fn workspace_symbol_row(&self, hit: usize) -> Option<Row<'_>> {
         let (_, symbol) = self.lsp.workspace_symbols.item(hit)?;
         let path = match self.lsp_uri_path(&symbol.uri) {
-            Some(path) => winc_editor::display_path(&path, self.editor.root()),
+            Some(path) => self.lsp_display_path(&path),
             None => symbol.uri.clone(),
         };
         Some(Row {
@@ -349,12 +349,16 @@ impl App {
     ) {
         self.close_picker();
         let source = self.lsp_source(wake);
-        let Some(range) = symbol.range else {
-            if let Some(path) = self.lsp_uri_path(&symbol.uri) {
-                self.open_lsp_path_then(&path, source, |app| app.jump_to(0, 0, 0));
-            }
-            return;
-        };
+        let range = symbol.range.unwrap_or(winc_lsp::Range {
+            start: winc_lsp::Position {
+                line: 0,
+                character: 0,
+            },
+            end: winc_lsp::Position {
+                line: 0,
+                character: 0,
+            },
+        });
         let location = Location {
             uri: symbol.uri,
             range,

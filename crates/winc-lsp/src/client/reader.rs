@@ -117,8 +117,16 @@ pub(super) fn run(
                         let reply = answer(id, &method, params, folder, settings.as_deref());
                         drop(settings);
                         match method.as_ref() {
-                            "client/registerCapability" if let Some(files) = &mut files => {
-                                files.register(params, reply);
+                            "client/registerCapability" => {
+                                let regs = protocol::registrations(params);
+                                if !regs.is_empty() {
+                                    let _ = send.send(Input::RegisterCapabilities(regs));
+                                }
+                                if let Some(files) = &mut files {
+                                    files.register(params, reply);
+                                } else {
+                                    let _ = send.send(Input::Reply(reply));
+                                }
                             }
                             "client/unregisterCapability" if let Some(files) = &mut files => {
                                 files.unregister(params, reply);

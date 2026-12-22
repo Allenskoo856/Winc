@@ -63,6 +63,8 @@ pub enum PlacesKind {
     Implementations,
     /// 多处父级类型或接口（语言服务器按类型层次结构查找的父类型）。
     Supertypes,
+    /// 多处子级类型或实现类（语言服务器按类型层次结构查找的子类型）。
+    Subtypes,
     /// 多处声明。
     Declarations,
     /// 多处类型定义。
@@ -84,6 +86,7 @@ impl PlacesKind {
             PlacesKind::Definitions => t!("editor-places-definitions"),
             PlacesKind::Implementations => t!("editor-places-implementations"),
             PlacesKind::Supertypes => t!("editor-places-supertypes"),
+            PlacesKind::Subtypes => t!("editor-places-subtypes"),
             PlacesKind::Declarations => t!("editor-places-declarations"),
             PlacesKind::TypeDefinitions => t!("editor-places-type-definitions"),
             PlacesKind::Usages => t!("editor-places-usages"),
@@ -99,6 +102,7 @@ impl PlacesKind {
             PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
             PlacesKind::Implementations => t!("editor-places-implementations-count", count = n),
             PlacesKind::Supertypes => t!("editor-places-supertypes-count", count = n),
+            PlacesKind::Subtypes => t!("editor-places-subtypes-count", count = n),
             PlacesKind::Declarations => t!("editor-places-declarations-count", count = n),
             PlacesKind::TypeDefinitions => t!("editor-places-type-definitions-count", count = n),
             PlacesKind::Usages => t!("editor-places-usages-count", count = n),
@@ -767,6 +771,9 @@ impl App {
 
     /// 在旁边窗格打开 `place` 所在的文件并选中其中的名字 `name`。
     pub(in crate::app) fn open_place_beside(&mut self, place: &Place, name: &str) {
+        if self.try_fetch_jdt_place(place, name, true) {
+            return;
+        }
         self.in_side_pane(|app| app.open_place(place, name));
     }
 
@@ -774,6 +781,9 @@ impl App {
     ///
     /// 当前是差异、`place` 在其右侧的文件中时，光标移到该处，差异随之滚动，不离开差异。
     pub(in crate::app) fn open_place(&mut self, place: &Place, name: &str) {
+        if self.try_fetch_jdt_place(place, name, false) {
+            return;
+        }
         if self.diff_shows(&place.path) {
             let (here, name) = (place.clone(), name.to_owned());
             let moved = self
@@ -788,7 +798,11 @@ impl App {
             range,
         }) = place.protocol_range.clone()
         {
+            let jdt_readonly = self.is_jdt_path(&place.path);
             self.open_lsp_path_then(&place.path, source, move |app| {
+                if jdt_readonly && let Some(doc) = app.editor.active_mut() {
+                    doc.readonly = true;
+                }
                 let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
                     return;
                 };

@@ -78,10 +78,12 @@ editor-definition-at-caret = The cursor is already at the definition of “{ $na
 editor-definition-not-found = No definition of “{ $name }” found
 editor-implementation-not-found = No implementation of “{ $name }” found
 editor-supertypes-not-found = No supertype of “{ $name }” found
+editor-subtypes-not-found = No subtype of “{ $name }” found
 editor-declaration-not-found = No declaration of “{ $name }” found
 editor-type-definition-not-found = No type definition of “{ $name }” found
 editor-implementation-unavailable = The language server can’t find implementations
 editor-supertypes-unavailable = The language server can’t find supertypes
+editor-subtypes-unavailable = The language server can’t find subtypes
 editor-declaration-unavailable = The language server can’t find declarations
 editor-type-definition-unavailable = The language server can’t find type definitions
 editor-open-folder-first = Open a folder first
@@ -100,6 +102,10 @@ editor-places-implementations-count = { $count ->
 editor-places-supertypes-count = { $count ->
         [one] { $count } supertype
        *[other] { $count } supertypes
+    }
+editor-places-subtypes-count = { $count ->
+        [one] { $count } subtype
+       *[other] { $count } subtypes
     }
 editor-places-declarations-count = { $count ->
         [one] { $count } declaration
@@ -126,11 +132,13 @@ editor-places-usages-suffix = { " " }usages
 editor-places-definitions-suffix = { " " }definitions
 editor-places-implementations-suffix = { " " }implementations
 editor-places-supertypes-suffix = { " " }supertypes
+editor-places-subtypes-suffix = { " " }subtypes
 editor-places-declarations-suffix = { " " }declarations
 editor-places-type-definitions-suffix = { " " }type definitions
 editor-places-definitions = Definitions
 editor-places-implementations = Implementations
 editor-places-supertypes = Supertypes
+editor-places-subtypes = Subtypes
 editor-places-declarations = Declarations
 editor-places-type-definitions = Type Definitions
 editor-places-usages = Usages

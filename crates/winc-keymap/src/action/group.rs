@@ -15,6 +15,7 @@ impl Action {
             | GoToDefinitionBeside
             | GoToImplementation
             | GoToSupertypes
+            | GoToSubtypes
             | GoToDeclaration
             | GoToTypeDefinition
             | SwitchHeaderSource
@@ -501,6 +502,7 @@ impl Action {
             | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation
             | Action::GoToSupertypes
+            | Action::GoToSubtypes
             | Action::GoToDeclaration
             | Action::GoToTypeDefinition
             | Action::SwitchHeaderSource

@@ -195,6 +195,15 @@ pub const SERVERS: &[Server] = &[
         auto: true,
         section: None,
     },
+    // Eclipse JDT.LS：Java 语言服务器，依赖本机或内网环境的 JDK 与 jdtls 启动脚本。
+    Server {
+        name: "jdtls",
+        args: &[],
+        languages: &["java"],
+        version: None,
+        auto: true,
+        section: Some("java"),
+    },
 ];
 
 /// 返回名为 `server` 的内置服务器的设置节（见 [`Server::section`]）。不是内置服务器或没有已知
@@ -279,6 +288,16 @@ pub fn root_markers(language: &str) -> &'static [&'static str] {
             "Tectonic.toml",
             ".latexmkrc",
             "latexmkrc",
+        ],
+        // Eclipse JDT.LS 按 Maven、Gradle 构建清单划分 Java 工作区。
+        "java" => &[
+            "pom.xml",
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+            "mvnw",
+            "gradlew",
         ],
         _ => &[],
     }

@@ -654,3 +654,188 @@ fn type_hierarchy_supertypes_round_trip() {
         other => panic!("unexpected event: {other:?}"),
     }
 }
+
+/// 类型层次结构查询子类型（`typeHierarchy/subtypes`），支持返回 `jdt://` 与本地文件位置。
+#[test]
+fn type_hierarchy_subtypes_round_trip() {
+    use crate::{InteractiveRequest, InteractiveResponse, NavigationKind};
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"typeHierarchyProvider":true}"#);
+    let caps = match events(&client, &wakes).pop().unwrap() {
+        Event::Ready(caps) => caps,
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert!(NavigationKind::Subtypes.supported(&caps));
+
+    let pos = Position {
+        line: 1,
+        character: 18,
+    };
+    let prepare_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::PrepareTypeHierarchy(pos)),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let _ = server.receive("textDocument/prepareTypeHierarchy");
+    let raw_item = r#"{"name":"List","kind":11,"uri":"jdt://contents/java.base/java.util/List.class?=demo","range":{"start":{"line":1,"character":0},"end":{"line":10,"character":1}},"selectionRange":{"start":{"line":1,"character":17},"end":{"line":1,"character":21}},"data":{"handle":"=demo"}}"#;
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{prepare_id},"result":[{raw_item}]}}"#
+    ));
+    let items = match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))),
+            ..
+        } => items,
+        other => panic!("unexpected event: {other:?}"),
+    };
+
+    let sub_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::TypeHierarchySubtypes(
+                items.into_iter().next().unwrap(),
+            )),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let sub_req = server.receive("typeHierarchy/subtypes");
+    assert_eq!(
+        params(&sub_req)
+            .field("item")
+            .unwrap()
+            .field("name")
+            .unwrap()
+            .text()
+            .as_deref(),
+        Some("List")
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{sub_id},"result":[{{"name":"ArrayList","kind":5,"uri":"jdt://contents/java.base/java.util/ArrayList.class?=demo","range":{{"start":{{"line":10,"character":0}},"end":{{"line":20,"character":1}}}},"selectionRange":{{"start":{{"line":10,"character":13}},"end":{{"line":10,"character":22}}}}}}]}}"#
+    ));
+    match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::Locations(locations))),
+            ..
+        } => {
+            assert_eq!(id, sub_id);
+            assert_eq!(locations.len(), 1);
+            assert_eq!(
+                locations[0].uri,
+                "jdt://contents/java.base/java.util/ArrayList.class?=demo"
+            );
+            assert_eq!(locations[0].selection.start.line, 10);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
+
+/// Eclipse JDT.LS 扩展请求 `java/classFileContents` 往返测试。
+#[test]
+fn java_class_file_contents_round_trip() {
+    use crate::{InteractiveRequest, InteractiveResponse};
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{}"#);
+    assert!(matches!(
+        events(&client, &wakes).pop(),
+        Some(Event::Ready(_))
+    ));
+
+    let jdt_uri = "jdt://contents/java.base/java.lang/String.class?=demo";
+    let req_id = client
+        .request(
+            jdt_uri.into(),
+            0,
+            Request::Interactive(InteractiveRequest::JavaClassFileContents(jdt_uri.into())),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let req = server.receive("java/classFileContents");
+    assert_eq!(
+        params(&req).field("uri").unwrap().text().as_deref(),
+        Some(jdt_uri)
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{req_id},"result":"package java.lang;\npublic final class String {{}}\n"}}"#
+    ));
+    match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::ClassFileContents(Some(source)))),
+            ..
+        } => {
+            assert_eq!(id, req_id);
+            assert!(source.contains("public final class String"));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
+
+/// `client/registerCapability` 动态注册能力后，客户端立即放行对应导航请求并通知应用层更新能力。
+#[test]
+fn dynamic_capability_registration_enables_navigation() {
+    use crate::NavigationKind;
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{}"#);
+    let initial = match events(&client, &wakes).pop().unwrap() {
+        Event::Ready(caps) => caps,
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert!(!initial.implementation);
+    assert!(!initial.interactive.type_hierarchy);
+
+    server.send(concat!(
+        r#"{"jsonrpc":"2.0","id":"reg-1","method":"client/registerCapability","params":{"registrations":["#,
+        r#"{"id":"1","method":"textDocument/implementation"},"#,
+        r#"{"id":"2","method":"textDocument/prepareTypeHierarchy"},"#,
+        r#"{"id":"3","method":"textDocument/definition"}"#,
+        r#"]}}"#,
+    ));
+    let _reply = server.response("\"reg-1\"");
+    let updated = match events(&client, &wakes).pop().unwrap() {
+        Event::Capabilities(caps) => caps,
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert!(updated.definition);
+    assert!(updated.implementation);
+    assert!(updated.interactive.type_hierarchy);
+
+    let pos = Position {
+        line: 2,
+        character: 4,
+    };
+    let req_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Navigate(NavigationKind::Implementation, pos),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let req = server.receive("textDocument/implementation");
+    assert_eq!(
+        Value::parse(&req)
+            .unwrap()
+            .field("id")
+            .unwrap()
+            .number::<i32>(),
+        Some(req_id)
+    );
+}
+
+/// 内置 Java 语言服务器（`jdtls`）与 Maven/Gradle 项目根标记已注册。
+#[test]
+fn builtin_jdtls_and_java_root_markers() {
+    let java_servers: Vec<_> = crate::auto_servers("java").map(|s| s.name).collect();
+    assert_eq!(java_servers, vec!["jdtls"]);
+    let markers = crate::root_markers("java");
+    assert!(markers.contains(&"pom.xml"));
+    assert!(markers.contains(&"build.gradle"));
+}

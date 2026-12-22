@@ -421,6 +421,17 @@ pub(super) fn run(
             Input::Reply(reply) if !exit_sent => out = reply,
             Input::Watched(message) if !stopping && caps.is_some() => out = message,
             Input::Configure if !stopping && caps.is_some() => configuration(&mut out, shared),
+            Input::RegisterCapabilities(regs) if !stopping => {
+                if let Some(current) = &mut caps
+                    && crate::protocol::apply_registrations(current, &regs)
+                {
+                    lock(&shared.state).resolve = current
+                        .completion
+                        .as_ref()
+                        .is_some_and(|options| options.resolve);
+                    shared.push(Event::Capabilities(current.clone()));
+                }
+            }
             Input::EditReply(id, result) if !exit_sent => {
                 // 服务器收到应答后即认为文档已含该编辑。编辑可能涉及多个文档，
                 // 因此先发出全部待同步的全文。

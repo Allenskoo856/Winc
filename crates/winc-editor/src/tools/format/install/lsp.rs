@@ -97,6 +97,11 @@ const SERVERS: &[Install] = &[
         ],
         "https://luals.github.io/",
     ),
+    server(
+        "jdtls",
+        &[way("brew", "brew install jdtls")],
+        "https://github.com/eclipse-jdtls/eclipse.jdt.ls",
+    ),
 ];
 
 /// 缺少内置服务器时的安装方式及目标主机上的前置条件。

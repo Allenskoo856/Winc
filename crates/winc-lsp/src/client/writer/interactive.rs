@@ -30,6 +30,23 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
             );
             return;
         }
+        Q::TypeHierarchySubtypes(item) => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"typeHierarchy/subtypes","params":{{"item":{}}}}}"#,
+                item.original
+            );
+            return;
+        }
+        Q::JavaClassFileContents(jdt_uri) => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"java/classFileContents","params":{{"uri":"#
+            );
+            json::string(out, jdt_uri);
+            out.push_str("}}");
+            return;
+        }
         Q::WorkspaceSymbols(query) => {
             let _ = write!(
                 out,

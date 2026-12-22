@@ -99,6 +99,7 @@ impl App {
             self.hint_at_name(match kind {
                 NavigationKind::Implementation => t!("editor-implementation-unavailable"),
                 NavigationKind::Supertypes => t!("editor-supertypes-unavailable"),
+                NavigationKind::Subtypes => t!("editor-subtypes-unavailable"),
                 NavigationKind::Declaration => t!("editor-declaration-unavailable"),
                 NavigationKind::TypeDefinition => t!("editor-type-definition-unavailable"),
             });
@@ -124,7 +125,9 @@ impl App {
         let name = match (goal, name) {
             (_, Some(name)) => name,
             // 类型层次结构允许光标停在声明空白或符号上，由服务器在 `prepareTypeHierarchy` 中解析类型名。
-            (Goal::Symbol(NavigationKind::Supertypes), None) => String::new(),
+            (Goal::Symbol(NavigationKind::Supertypes | NavigationKind::Subtypes), None) => {
+                String::new()
+            }
             (_, None) => return false,
         };
         self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
@@ -145,7 +148,9 @@ impl App {
                 Goal::Definition | Goal::DefinitionBeside if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
                 }
-                Goal::Symbol(NavigationKind::Supertypes) if caps.interactive.type_hierarchy => {
+                Goal::Symbol(NavigationKind::Supertypes | NavigationKind::Subtypes)
+                    if caps.interactive.type_hierarchy =>
+                {
                     Some(winc_lsp::Request::Interactive(
                         winc_lsp::InteractiveRequest::PrepareTypeHierarchy(position),
                     ))
@@ -193,9 +198,13 @@ impl App {
                         },
                         move |_, caps| {
                             caps.interactive.type_hierarchy.then(|| {
-                                Request::Interactive(InteractiveRequest::TypeHierarchySupertypes(
-                                    item.clone(),
-                                ))
+                                let request = match goal {
+                                    Goal::Symbol(NavigationKind::Subtypes) => {
+                                        InteractiveRequest::TypeHierarchySubtypes(item.clone())
+                                    }
+                                    _ => InteractiveRequest::TypeHierarchySupertypes(item.clone()),
+                                };
+                                Request::Interactive(request)
                             })
                         },
                     ) {
@@ -218,8 +227,10 @@ impl App {
             let start = location.selection.start;
             seen.insert((location.uri.clone(), start.line, start.character))
         });
-        if goal == Goal::Symbol(NavigationKind::Supertypes)
-            && self.lsp_points_at_caret(&locations, encoding)
+        if matches!(
+            goal,
+            Goal::Symbol(NavigationKind::Supertypes | NavigationKind::Subtypes)
+        ) && self.lsp_points_at_caret(&locations, encoding)
         {
             locations.clear();
         }
@@ -272,6 +283,13 @@ impl App {
                             t!("editor-supertypes-not-found", name = name)
                         }
                     }
+                    NavigationKind::Subtypes => {
+                        if name.is_empty() {
+                            t!("editor-definition-no-name").to_owned()
+                        } else {
+                            t!("editor-subtypes-not-found", name = name)
+                        }
+                    }
                     NavigationKind::Declaration => t!("editor-declaration-not-found", name = name),
                     NavigationKind::TypeDefinition => {
                         t!("editor-type-definition-not-found", name = name)
@@ -286,6 +304,7 @@ impl App {
             Goal::Definition | Goal::DefinitionBeside => PlacesKind::Definitions,
             Goal::Symbol(NavigationKind::Implementation) => PlacesKind::Implementations,
             Goal::Symbol(NavigationKind::Supertypes) => PlacesKind::Supertypes,
+            Goal::Symbol(NavigationKind::Subtypes) => PlacesKind::Subtypes,
             Goal::Symbol(NavigationKind::Declaration) => PlacesKind::Declarations,
             Goal::Symbol(NavigationKind::TypeDefinition) => PlacesKind::TypeDefinitions,
             Goal::References | Goal::Usages => PlacesKind::Usages,
@@ -409,7 +428,7 @@ impl App {
             encoding,
             range: location.selection,
         };
-        let relative = winc_editor::display_path(&path, self.editor.root());
+        let relative = self.lsp_display_path(&path);
         // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。
         if let Some(rope) = self
             .editor

@@ -1,0 +1,207 @@
+name: Build Java Preview (macOS arm64 + UOS 1070 x86_64)
+
+on:
+  push:
+    branches:
+      - feat/java-jdtls
+  workflow_dispatch:
+    inputs:
+      build_macos:
+        description: "Build macOS Apple Silicon (arm64) DMG"
+        type: boolean
+        default: true
+      build_uos:
+        description: "Build & verify UOS 1070 (Debian 10 / glibc 2.28) x86_64 DEB"
+        type: boolean
+        default: true
+      create_release:
+        description: "Publish built packages to a GitHub Release on this fork"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Release tag (defaults to v<VERSION>-java-preview)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  test-java-lsp:
+    name: Test Java LSP / jdt:// / Subtypes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read toolchain version
+        id: toolchain
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "winc_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: java-tests-${{ steps.toolchain.outputs.version }}
+      - name: Run unit tests for winc-lsp, winc-keymap, winc-i18n, and jdt module
+        run: |
+          cargo test --locked -p winc-lsp -p winc-keymap -p winc-i18n
+          cargo test --locked -p winc-app -- jdt
+
+  build-macos-arm64:
+    name: Build macOS arm64 (.dmg)
+    needs: test-java-lsp
+    if: ${{ inputs.build_macos != false }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read toolchain version
+        id: toolchain
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "winc_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        id: rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          targets: aarch64-apple-darwin
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-arm64-${{ steps.toolchain.outputs.version }}
+      - name: Compile winc & winc-pty (macOS arm64)
+        run: |
+          cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          cargo xtask icons "target/$TARGET/release/bundle/icons"
+      - name: Package ad-hoc signed winc.app and DMG
+        run: |
+          ver="${{ steps.toolchain.outputs.winc_version }}"
+          bundle="target/$TARGET/release/bundle"
+          cargo xtask app --target "$TARGET" --no-build
+          mkdir -p "$bundle/dmg"
+          dmg="$bundle/dmg/Winc-${ver}-java-macos-arm64.dmg"
+          cargo xtask dmg --app "$bundle/winc.app" --output "$dmg"
+          (cd "$bundle/dmg" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+          ls -lh "$bundle/dmg"
+      - name: Verify macOS app binary
+        run: |
+          "target/$TARGET/release/bundle/winc.app/Contents/MacOS/winc" --version
+      - name: Upload macOS arm64 DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winc-${{ steps.toolchain.outputs.winc_version }}-java-macos-arm64-dmg
+          path: |
+            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            target/aarch64-apple-darwin/release/bundle/dmg/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  build-uos1070-x64:
+    name: Build & Verify UOS 1070 x86_64 (.deb)
+    needs: test-java-lsp
+    if: ${{ inputs.build_uos != false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read toolchain version
+        id: toolchain
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "winc_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        id: rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          targets: x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - name: Export RUSTUP_TOOLCHAIN
+        run: echo "RUSTUP_TOOLCHAIN=${{ steps.rust.outputs.name }}" >> "$GITHUB_ENV"
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: uos1070-x64-${{ steps.toolchain.outputs.version }}
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils binutils
+      - name: Compile winc & winc-pty against glibc 2.28 (manylinux_2_28)
+        run: |
+          bash release/linux/baseline.sh cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          bash release/linux/baseline.sh cargo xtask icons "target/$TARGET/release/bundle/icons"
+      - name: Verify glibc 2.28 baseline
+        run: |
+          bash release/linux/verify-baseline.sh \
+            "target/$TARGET/release/winc" \
+            "target/$TARGET/release/winc-pty"
+      - name: Build offline Linux remote servers (static musl)
+        run: cargo xtask server linux
+      - name: Package UOS 1070 .deb (xz + libgcc1 compatible)
+        run: bash release/linux/package-uos-deb.sh "$TARGET"
+      - name: End-to-end Debian 10 (glibc 2.28) offline install & X11 GUI render test
+        run: |
+          shopt -s nullglob
+          debs=(target/"$TARGET"/release/bundle/uos-deb/*.deb)
+          ((${#debs[@]} == 1)) || { echo "::error::expected one deb"; exit 1; }
+          bash release/linux/verify-uos-deb.sh "${debs[0]}" "target/uos-verify"
+      - name: Upload UOS 1070 .deb package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winc-${{ steps.toolchain.outputs.winc_version }}-java-uos1070-linux-x64-deb
+          path: |
+            target/x86_64-unknown-linux-gnu/release/bundle/uos-deb/*.deb
+            target/x86_64-unknown-linux-gnu/release/bundle/uos-deb/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload Debian 10 GUI verification screenshots & logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uos1070-java-gui-verification
+          path: target/uos-verify/
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish-release:
+    name: Publish Fork Preview Release
+    needs: [test-java-lsp, build-macos-arm64, build-uos1070-x64]
+    if: ${{ always() && inputs.create_release != false && needs.test-java-lsp.result == 'success' && (needs.build-macos-arm64.result == 'success' || needs.build-uos1070-x64.result == 'success') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Winc-*-java-*
+          merge-multiple: true
+          path: release-files
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver="$(tr -d '[:space:]' < VERSION)"
+          tag="${{ inputs.release_tag }}"
+          if [[ -z "$tag" ]]; then
+            tag="v${ver}-java-preview"
+          fi
+          ls -lh release-files
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-files/* --clobber
+          else
+            gh release create "$tag" release-files/* \
+              --prerelease \
+              --title "Winc ${ver} Java JDT.LS Preview (macOS arm64 + UOS 1070 x86_64)" \
+              --notes "Built from feat/java-jdtls branch: built-in jdtls support, dynamic capability registration, jdt:// JDK/Maven JAR source & decompiled class navigation, and Go to Subtypes."
+          fi

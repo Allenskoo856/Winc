@@ -8,6 +8,7 @@ cmd-go-to-definition = Go to Definition
 cmd-go-to-definition-beside = Open Definition to the Side
 cmd-go-to-implementation = Go to Implementation
 cmd-go-to-supertypes = Go to Supertypes
+cmd-go-to-subtypes = Go to Subtypes
 cmd-go-to-declaration = Go to Declaration
 cmd-switch-header-source = Switch Header/Source
 cmd-go-to-related-file = Go to Related File

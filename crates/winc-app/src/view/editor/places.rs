@@ -265,6 +265,7 @@ pub(in crate::view) fn draw_title(
         PlacesKind::Definitions => (name, t!("editor-places-definitions-suffix")),
         PlacesKind::Implementations => (name, t!("editor-places-implementations-suffix")),
         PlacesKind::Supertypes => (name, t!("editor-places-supertypes-suffix")),
+        PlacesKind::Subtypes => (name, t!("editor-places-subtypes-suffix")),
         PlacesKind::Declarations => (name, t!("editor-places-declarations-suffix")),
         PlacesKind::TypeDefinitions => (name, t!("editor-places-type-definitions-suffix")),
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),

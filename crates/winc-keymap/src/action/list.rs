@@ -15,6 +15,7 @@ pub const ACTIONS: &[Action] = {
         GoToDefinitionBeside,
         GoToImplementation,
         GoToSupertypes,
+        GoToSubtypes,
         GoToDeclaration,
         GoToTypeDefinition,
         SwitchHeaderSource,

@@ -115,6 +115,8 @@ pub enum RequestError {
 pub enum Event {
     /// 已发送初始化确认，应用可以打开文档和发起请求。
     Ready(Capabilities),
+    /// 服务器经 `client/registerCapability` 动态注册了新能力。
+    Capabilities(Capabilities),
     /// 一个 URI 的最新诊断。
     Diagnostics(Diagnostics),
     /// 一个 URI 的最新未启用代码范围。
@@ -650,6 +652,8 @@ enum Input {
     Watched(String),
     /// 设置已更新，通知服务器。
     Configure,
+    /// 服务器经 `client/registerCapability` 动态注册的能力列表。
+    RegisterCapabilities(Vec<crate::protocol::Registration>),
     /// 读取结束或收集线程发现连接无法继续。
     Closed(io::Result<()>),
 }

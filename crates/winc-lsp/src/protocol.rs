@@ -202,6 +202,8 @@ pub enum NavigationKind {
     Implementation,
     /// 符号的父级类型或接口（通过类型层次结构查询）。
     Supertypes,
+    /// 符号的子级类型或实现类（通过类型层次结构查询）。
+    Subtypes,
     /// 符号的声明。
     Declaration,
     /// 符号的类型定义。
@@ -213,7 +215,7 @@ impl NavigationKind {
     pub fn supported(self, caps: &Capabilities) -> bool {
         match self {
             Self::Implementation => caps.implementation,
-            Self::Supertypes => caps.interactive.type_hierarchy,
+            Self::Supertypes | Self::Subtypes => caps.interactive.type_hierarchy,
             Self::Declaration => caps.declaration,
             Self::TypeDefinition => caps.type_definition,
         }
@@ -223,7 +225,7 @@ impl NavigationKind {
     pub(crate) fn method(self) -> Option<&'static str> {
         match self {
             Self::Implementation => Some("textDocument/implementation"),
-            Self::Supertypes => None,
+            Self::Supertypes | Self::Subtypes => None,
             Self::Declaration => Some("textDocument/declaration"),
             Self::TypeDefinition => Some("textDocument/typeDefinition"),
         }
@@ -608,6 +610,146 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
             }),
         server_version,
     })
+}
+
+/// 服务器经 `client/registerCapability` 动态注册的一项能力。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Registration {
+    /// 注册的协议方法名（如 `textDocument/definition`）。
+    pub method: String,
+    /// 可选的 `registerOptions` JSON 原文。
+    pub options: Option<String>,
+}
+
+/// 解码 `client/registerCapability` 的 `registrations` 列表。
+pub(crate) fn registrations(params: Value<'_>) -> Vec<Registration> {
+    let Some(items) = params.field("registrations").and_then(Value::array) else {
+        return Vec::new();
+    };
+    items
+        .filter_map(|item| {
+            let method = item.field("method")?.text()?;
+            let options = item
+                .field("registerOptions")
+                .filter(|v| v.0.starts_with('{'))
+                .map(|v| v.0.to_owned());
+            Some(Registration { method, options })
+        })
+        .collect()
+}
+
+/// 将动态注册的能力合入当前 `caps`，能力集合发生变化时返回 `true`。
+pub(crate) fn apply_registrations(caps: &mut Capabilities, regs: &[Registration]) -> bool {
+    let before = caps.clone();
+    for reg in regs {
+        let opt = reg.options.as_deref().map(Value);
+        let flag = |key: &str| opt.and_then(|v| v.field(key)).is_some_and(Value::is_true);
+        match reg.method.as_str() {
+            "textDocument/hover" => caps.hover = true,
+            "textDocument/definition" => caps.definition = true,
+            "textDocument/references" => caps.references = true,
+            "textDocument/implementation" => caps.implementation = true,
+            "textDocument/declaration" => caps.declaration = true,
+            "textDocument/typeDefinition" => caps.type_definition = true,
+            "textDocument/prepareTypeHierarchy" => caps.interactive.type_hierarchy = true,
+            "textDocument/documentSymbol" => caps.interactive.symbols = true,
+            "textDocument/documentHighlight" => caps.interactive.highlights = true,
+            "textDocument/formatting" => caps.interactive.formatting = true,
+            "textDocument/rangeFormatting" => caps.interactive.range_formatting = true,
+            "textDocument/rename" => {
+                caps.interactive.rename = true;
+                if flag("prepareProvider") {
+                    caps.interactive.prepare_rename = true;
+                }
+            }
+            "textDocument/codeAction" => {
+                caps.interactive.code_actions = true;
+                if flag("resolveProvider") {
+                    caps.interactive.resolve_action = true;
+                }
+            }
+            "workspace/symbol" => {
+                caps.interactive.workspace_symbols = true;
+                if flag("resolveProvider") {
+                    caps.interactive.resolve_workspace_symbol = true;
+                }
+            }
+            "workspace/executeCommand" => {
+                caps.interactive.execute_command = true;
+                if let Some(cmds) = opt
+                    .and_then(|v| v.field("commands"))
+                    .and_then(|v| list(v, Value::text))
+                {
+                    for cmd in cmds {
+                        if !caps.interactive.commands.contains(&cmd) {
+                            caps.interactive.commands.push(cmd);
+                        }
+                    }
+                }
+            }
+            "textDocument/completion" => {
+                let triggers = opt
+                    .and_then(|v| v.field("triggerCharacters"))
+                    .and_then(|v| list(v, Value::text))
+                    .unwrap_or_default();
+                let resolve = flag("resolveProvider");
+                match &mut caps.completion {
+                    Some(existing) => {
+                        for ch in triggers {
+                            if !existing.trigger_characters.contains(&ch) {
+                                existing.trigger_characters.push(ch);
+                            }
+                        }
+                        existing.resolve |= resolve;
+                    }
+                    None => {
+                        caps.completion = Some(CompletionOptions {
+                            trigger_characters: triggers,
+                            resolve,
+                        });
+                    }
+                }
+            }
+            "textDocument/signatureHelp" => {
+                let triggers = opt
+                    .and_then(|v| v.field("triggerCharacters"))
+                    .and_then(|v| list(v, Value::text))
+                    .unwrap_or_default();
+                let retriggers = opt
+                    .and_then(|v| v.field("retriggerCharacters"))
+                    .and_then(|v| list(v, Value::text))
+                    .unwrap_or_default();
+                if caps.interactive.signature.is_none() {
+                    caps.interactive.signature = Some(SignatureOptions {
+                        triggers,
+                        retriggers,
+                    });
+                }
+            }
+            "textDocument/inlayHint" => {
+                let resolve = flag("resolveProvider");
+                caps.interactive.inlay_hints =
+                    Some(caps.interactive.inlay_hints.unwrap_or(false) || resolve);
+            }
+            "textDocument/didOpen" | "textDocument/didClose" => {
+                caps.sync.open_close = true;
+            }
+            "textDocument/didChange" => {
+                if let Some(kind) = opt
+                    .and_then(|v| v.field("syncKind"))
+                    .and_then(Value::number::<u8>)
+                {
+                    caps.sync.change = match kind {
+                        1 => SyncKind::Full,
+                        2 => SyncKind::Incremental,
+                        _ => caps.sync.change,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    *caps != before
 }
 
 /// 将纯文本、带格式标记的内容和带语言标识的代码解码为统一类型。

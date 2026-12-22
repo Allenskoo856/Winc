@@ -54,6 +54,7 @@ fn navigation_action(kind: NavigationKind) -> Action {
     match kind {
         NavigationKind::Implementation => Action::GoToImplementation,
         NavigationKind::Supertypes => Action::GoToSupertypes,
+        NavigationKind::Subtypes => Action::GoToSubtypes,
         NavigationKind::Declaration => Action::GoToDeclaration,
         NavigationKind::TypeDefinition => Action::GoToTypeDefinition,
     }

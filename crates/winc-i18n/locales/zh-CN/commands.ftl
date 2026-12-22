@@ -8,6 +8,7 @@ cmd-go-to-definition = 转到定义
 cmd-go-to-definition-beside = 在侧边打开定义
 cmd-go-to-implementation = 转到实现
 cmd-go-to-supertypes = 转到父级类型
+cmd-go-to-subtypes = 转到子级类型
 cmd-go-to-declaration = 转到声明
 cmd-switch-header-source = 切换头文件/源文件
 cmd-go-to-related-file = 转到相关文件

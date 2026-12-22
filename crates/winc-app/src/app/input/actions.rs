@@ -5,7 +5,7 @@
 use winc_core::transform::{Case, JsonLayout};
 use winc_editor::panes::Axis;
 use winc_editor::{Command, EntryKind, FoldCommand};
-use winc_lsp::NavigationKind::{Declaration, Implementation, Supertypes, TypeDefinition};
+use winc_lsp::NavigationKind::{Declaration, Implementation, Subtypes, Supertypes, TypeDefinition};
 use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
@@ -99,6 +99,7 @@ impl App {
             GoToDefinitionBeside => self.go_to_definition_beside(),
             GoToImplementation => self.go_to_lsp_symbol(Implementation),
             GoToSupertypes => self.go_to_lsp_symbol(Supertypes),
+            GoToSubtypes => self.go_to_lsp_symbol(Subtypes),
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),
             GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
             SwitchHeaderSource => self.switch_header_source(),
@@ -979,6 +980,9 @@ impl App {
                 return false;
             }
             Action::GoToSupertypes if !self.lsp_navigation_available(Supertypes) => {
+                return false;
+            }
+            Action::GoToSubtypes if !self.lsp_navigation_available(Subtypes) => {
                 return false;
             }
             Action::GoToDeclaration if !self.lsp_navigation_available(Declaration) => {

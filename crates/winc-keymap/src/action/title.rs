@@ -17,6 +17,7 @@ impl Action {
             GoToDefinitionBeside => t!("cmd-go-to-definition-beside"),
             GoToImplementation => t!("cmd-go-to-implementation"),
             GoToSupertypes => t!("cmd-go-to-supertypes"),
+            GoToSubtypes => t!("cmd-go-to-subtypes"),
             GoToDeclaration => t!("cmd-go-to-declaration"),
             GoToTypeDefinition => t!("cmd-go-to-type-definition"),
             SwitchHeaderSource => t!("cmd-switch-header-source"),

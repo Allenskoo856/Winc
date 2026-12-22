@@ -36,6 +36,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["GotoSuperMethod"],
         &["editor.showSupertypes"],
     ),
+    (GoToSubtypes, &[], &["editor.showSubtypes"]),
     (GoToDeclaration, &[], &["editor.action.revealDeclaration"]),
     (
         SwitchHeaderSource,

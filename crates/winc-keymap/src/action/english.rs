@@ -15,6 +15,7 @@ impl Action {
             GoToDefinitionBeside => "Open Definition to the Side",
             GoToImplementation => "Go to Implementation",
             GoToSupertypes => "Go to Supertypes",
+            GoToSubtypes => "Go to Subtypes",
             GoToDeclaration => "Go to Declaration",
             GoToTypeDefinition => "Go to Type Definition",
             SwitchHeaderSource => "Switch Header/Source",

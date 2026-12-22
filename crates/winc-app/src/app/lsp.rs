@@ -16,6 +16,7 @@ pub(crate) mod hover;
 mod hub;
 mod inlays;
 mod install;
+mod jdt;
 mod manifest;
 mod navigation;
 mod policy;
@@ -304,6 +305,8 @@ pub(crate) struct Manager {
     workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 正在从 `jdtls` 拉取内容的 `jdt://` 虚拟类文件跳转。
+    pending_jdt: Option<jdt::PendingJdt>,
     /// 问题面板。
     pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。
@@ -540,13 +543,24 @@ impl App {
     }
 
     /// 把服务器给出的文件 URI 换算为本程序的路径，按当前文档所在的主机（没有当前文档时按打开的
-    /// 目录）换算：跳转等请求都由当前文档发起。
+    /// 目录）换算：跳转等请求都由当前文档发起。`jdt://` 虚拟类文件映射为本机只读缓存路径。
     pub(super) fn lsp_uri_path(&self, uri: &str) -> Option<PathBuf> {
+        if jdt::is_jdt_uri(uri) {
+            return Some(self.lsp_hub().borrow_mut().jdt.register(uri));
+        }
         let active = self.editor.active().and_then(|doc| doc.path.as_deref());
         let reference = active
             .or(self.editor.root())
             .unwrap_or(std::path::Path::new("/"));
         winc_editor::shell::lsp_path(reference, uri)
+    }
+
+    /// 返回适合在位置列表、工作区符号中展示的路径：`jdt://` 缓存文件显示模块/JAR 与类路径。
+    pub(super) fn lsp_display_path(&self, path: &Path) -> String {
+        if let Some(display) = self.lsp_hub().borrow().jdt.display_of(path) {
+            return display.to_owned();
+        }
+        winc_editor::display_path(path, self.editor.root())
     }
 
     /// 是否有服务器在运行或进行关闭握手。
@@ -818,7 +832,12 @@ impl App {
                     continue;
                 }
                 let Some(path) = &doc.path else { continue };
-                let Some(uri) = winc_editor::shell::lsp_uri(path) else {
+                let Some(uri) = hub
+                    .jdt
+                    .uri_of(path)
+                    .map(str::to_owned)
+                    .or_else(|| winc_editor::shell::lsp_uri(path))
+                else {
                     continue;
                 };
                 if hub.owner(&key, &uri).is_some_and(|o| o != (owner, doc.id)) {
@@ -997,6 +1016,15 @@ impl App {
                 } => {
                     if self.lsp.workspace_symbols.owns(wake, id) {
                         self.workspace_symbols_answered(wake, id, result);
+                        continue;
+                    }
+                    if self
+                        .lsp
+                        .pending_jdt
+                        .as_ref()
+                        .is_some_and(|pending| pending.wake == wake && pending.id == id)
+                    {
+                        self.jdt_class_file_answered(result);
                         continue;
                     }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
