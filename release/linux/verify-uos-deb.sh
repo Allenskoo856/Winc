@@ -68,8 +68,8 @@ docker run --rm --network none \
   bash -euo pipefail -c '
     echo "--- Environment versions ---" | tee /out/env.log
     cat /etc/os-release | tee -a /out/env.log
-    ldd --version | head -n 2 | tee -a /out/env.log
-    dpkg --version | head -n 2 | tee -a /out/env.log
+    ldd --version | sed -n '1,2p' | tee -a /out/env.log
+    dpkg --version | sed -n '1,2p' | tee -a /out/env.log
     dpkg -s libgcc1 | grep -E "^(Package|Status|Version):" | tee -a /out/env.log
     if dpkg -s libgcc-s1 >/dev/null 2>&1; then
       echo "ERROR: libgcc-s1 should not exist in Debian 10" >&2
@@ -163,9 +163,9 @@ RUST
         cat /out/winc-stdout.log /out/winc-stderr.log >&2
         exit 1
       fi
-      win_id="$(xdotool search --onlyvisible --pid "$WINC_PID" 2>/dev/null | head -n 1 || true)"
+      win_id="$(xdotool search --onlyvisible --pid "$WINC_PID" 2>/dev/null | sed -n '1p' || true)"
       if [[ -z "$win_id" ]]; then
-        win_id="$(xdotool search --onlyvisible --class "winc|Winc" 2>/dev/null | head -n 1 || true)"
+        win_id="$(xdotool search --onlyvisible --class "winc|Winc" 2>/dev/null | sed -n '1p' || true)"
       fi
       if [[ -n "$win_id" ]]; then
         break
