@@ -54,7 +54,7 @@ jobs:
     name: Build macOS arm64 (.dmg)
     needs: test-java-lsp
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_macos }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
@@ -107,7 +107,7 @@ jobs:
   build-uos1070-x64:
     name: Build & Verify UOS 1070 x86_64 (.deb)
     needs: test-java-lsp
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_uos }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_uos }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
