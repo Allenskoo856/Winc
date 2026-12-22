@@ -1,0 +1,127 @@
+name: Build UOS 1070 (.deb x86_64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_remote_servers:
+        description: "Bundle static musl Linux winc-server binaries for offline intranet SSH"
+        type: boolean
+        default: true
+      create_release:
+        description: "Also publish the verified .deb to a GitHub Release on this fork"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag if create_release is true (defaults to v<VERSION>-uos1070)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-uos1070-x64:
+    name: Build & Verify UOS 1070 x86_64 (.deb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read toolchain version
+        id: toolchain
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [[ -n "$version" ]] || { echo "::error::rust-toolchain.toml names no channel"; exit 1; }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "winc_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        id: rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          targets: x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+
+      - name: Export RUSTUP_TOOLCHAIN
+        run: echo "RUSTUP_TOOLCHAIN=${{ steps.rust.outputs.name }}" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: uos1070-x64-${{ steps.toolchain.outputs.version }}
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils binutils
+
+      - name: Compile winc & winc-pty against glibc 2.28 (manylinux_2_28)
+        run: |
+          bash release/linux/baseline.sh cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          bash release/linux/baseline.sh cargo xtask icons "target/$TARGET/release/bundle/icons"
+
+      - name: Verify glibc 2.28 baseline
+        run: |
+          bash release/linux/verify-baseline.sh \
+            "target/$TARGET/release/winc" \
+            "target/$TARGET/release/winc-pty"
+
+      - name: Build offline Linux remote servers (static musl)
+        if: ${{ inputs.bundle_remote_servers != false }}
+        run: |
+          cargo xtask server linux
+
+      - name: Package UOS 1070 .deb (xz + libgcc1 compatible)
+        run: |
+          bash release/linux/package-uos-deb.sh "$TARGET"
+
+      - name: End-to-end Debian 10 (glibc 2.28) offline install & X11 GUI render test
+        run: |
+          shopt -s nullglob
+          debs=(target/"$TARGET"/release/bundle/uos-deb/*.deb)
+          ((${#debs[@]} == 1)) || { echo "::error::expected one deb"; exit 1; }
+          bash release/linux/verify-uos-deb.sh "${debs[0]}" "target/uos-verify"
+
+      - name: Upload UOS 1070 .deb package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Winc-${{ steps.toolchain.outputs.winc_version }}-uos1070-linux-x64-deb
+          path: |
+            target/x86_64-unknown-linux-gnu/release/bundle/uos-deb/*.deb
+            target/x86_64-unknown-linux-gnu/release/bundle/uos-deb/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debian 10 GUI verification screenshots & logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uos1070-gui-verification
+          path: target/uos-verify/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish GitHub Release (optional)
+        if: ${{ inputs.create_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ inputs.release_tag }}"
+          if [[ -z "$tag" ]]; then
+            tag="v${{ steps.toolchain.outputs.winc_version }}-uos1070"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" \
+              target/"$TARGET"/release/bundle/uos-deb/*.deb \
+              target/"$TARGET"/release/bundle/uos-deb/*.sha256 \
+              --clobber
+          else
+            gh release create "$tag" \
+              target/"$TARGET"/release/bundle/uos-deb/*.deb \
+              target/"$TARGET"/release/bundle/uos-deb/*.sha256 \
+              --title "Winc ${{ steps.toolchain.outputs.winc_version }} (UOS 1070 / glibc 2.28 x86_64)" \
+              --notes "Built from source in manylinux_2_28 (glibc 2.28), packaged with xz compression and Debian 10 / UOS 1070 compatible dependencies, and verified offline in a Debian 10 X11 container with GUI rendering screenshot checks."
+          fi
